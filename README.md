@@ -1,5 +1,7 @@
 # Confluence MCP Server
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/yakinv/confluence-mcp-server)](https://m8ven.ai/mcp/yakinv/confluence-mcp-server?s=readme)
+
 Локальный MCP-сервер на Java для Confluence Data Center / Server 8.2.3, работающий через STDIO.
 
 ## Требования
@@ -231,3 +233,7 @@ Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
 `create_page` и `create_document` создают обычные страницы Confluence в настроенной папке черновиков. `create_document` дополнительно проверяет выбранный шаблон и его версию. Ни один из инструментов не записывает собственные метаданные жизненного цикла документа. Страницы шаблонов также не требуют служебных Content Properties; принадлежность к каталогу определяется иерархией Confluence.
 
 `CONFLUENCE_DRAFTS_PARENT_ID` — единственная настройка родительской страницы для создания черновиков и рабочих копий. Отдельная конфигурация публикации не требуется: пользователь перемещает готовые новые документы средствами Confluence.
+
+## Лицензия
+
+Проект распространяется под лицензией MIT — см. файл [LICENSE](LICENSE).
