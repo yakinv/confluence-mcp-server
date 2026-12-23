@@ -71,7 +71,7 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("get_page", createGetPageTool(confluenceClient)));
         server.addTool(withLogging("list_page_versions", createListPageVersionsTool(confluenceClient)));
         server.addTool(withLogging("get_page_version", createGetPageVersionTool(confluenceClient)));
-        server.addTool(withLogging("get_page_template", createGetPageTemplateTool(confluenceClient, templateService)));
+        server.addTool(withLogging("get_page_template", createGetPageTemplateTool(confluenceClient, templateService, () -> requiredTemplatesRootId())));
         server.addTool(withLogging("list_templates", createListTemplatesTool(
                 () -> templatesRootId,
                 templateService::listTemplates
@@ -169,7 +169,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createSearchPagesTool(
+    static McpServerFeatures.SyncToolSpecification createSearchPagesTool(
             ConfluenceClient client) {
 
         Map<String, Object> schema = Map.of(
@@ -202,7 +202,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createListPagesTool(
+    static McpServerFeatures.SyncToolSpecification createListPagesTool(
             ConfluenceClient client, String draftsParentId) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
@@ -236,7 +236,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createGetPageTool(
+    static McpServerFeatures.SyncToolSpecification createGetPageTool(
             ConfluenceClient client) {
 
         Map<String, Object> schema = Map.of(
@@ -269,7 +269,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createListPageVersionsTool(ConfluenceClient client) {
+    static McpServerFeatures.SyncToolSpecification createListPageVersionsTool(ConfluenceClient client) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -298,7 +298,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createGetPageVersionTool(ConfluenceClient client) {
+    static McpServerFeatures.SyncToolSpecification createGetPageVersionTool(ConfluenceClient client) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -326,9 +326,10 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createGetPageTemplateTool(
+    static McpServerFeatures.SyncToolSpecification createGetPageTemplateTool(
             ConfluenceClient client,
-            TemplateService templateService) {
+            TemplateService templateService,
+            Supplier<String> catalogRootIdSupplier) {
 
         Map<String, Object> schema = Map.of(
                 "type", "object",
@@ -348,7 +349,7 @@ public class ConfluenceMcpServer {
                         String templatePageId = getRequiredString(
                                 request.arguments(), "page_id");
 
-                        if (!templateService.isTemplatePage(templatePageId, requiredTemplatesRootId())) {
+                        if (!templateService.isTemplatePage(templatePageId, catalogRootIdSupplier.get())) {
                             throw new IllegalArgumentException(
                                     "The requested page is not inside the configured templates hierarchy");
                         }
@@ -485,7 +486,7 @@ public class ConfluenceMcpServer {
                 }).build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createCreatePageTool(
+    static McpServerFeatures.SyncToolSpecification createCreatePageTool(
             PageService pageService) {
         ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> schema = Map.of(
