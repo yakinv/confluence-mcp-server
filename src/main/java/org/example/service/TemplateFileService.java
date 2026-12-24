@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** Imports and exports Confluence page templates using a local, sandboxed JSON directory. */
 public final class TemplateFileService {
@@ -22,25 +23,59 @@ public final class TemplateFileService {
 
     private final ConfluenceGateway gateway;
     private final ObjectMapper mapper;
-    private final String templatesRootPageId;
-    private final Path filesRoot;
+    private final Supplier<String> templatesRootPageIdSupplier;
+    private final Supplier<String> filesDirectorySupplier;
+    private volatile boolean initialized;
+    private String templatesRootPageId;
+    private Path filesRoot;
 
     public TemplateFileService(ConfluenceGateway gateway, String templatesRootPageId, String filesDirectory) throws IOException {
-        this(gateway, templatesRootPageId, Path.of(filesDirectory), new ObjectMapper());
+        this(gateway, () -> templatesRootPageId, () -> filesDirectory, new ObjectMapper());
+    }
+
+    public TemplateFileService(ConfluenceGateway gateway, Supplier<String> templatesRootPageIdSupplier,
+                               Supplier<String> filesDirectorySupplier) {
+        this(gateway, templatesRootPageIdSupplier, filesDirectorySupplier, new ObjectMapper());
     }
 
     TemplateFileService(ConfluenceGateway gateway, String templatesRootPageId, Path filesDirectory, ObjectMapper mapper) throws IOException {
-        if (templatesRootPageId == null || !templatesRootPageId.matches("\\d+")) {
-            throw new IllegalArgumentException("CONFLUENCE_TEMPLATES_ROOT_ID must contain digits only");
-        }
+        this(gateway, () -> templatesRootPageId, () -> filesDirectory.toString(), mapper);
+    }
+
+    TemplateFileService(ConfluenceGateway gateway, Supplier<String> templatesRootPageIdSupplier,
+                        Supplier<String> filesDirectorySupplier, ObjectMapper mapper) {
         this.gateway = gateway;
-        this.templatesRootPageId = templatesRootPageId;
+        this.templatesRootPageIdSupplier = templatesRootPageIdSupplier;
+        this.filesDirectorySupplier = filesDirectorySupplier;
         this.mapper = mapper;
-        Files.createDirectories(filesDirectory);
-        this.filesRoot = filesDirectory.toRealPath();
+    }
+
+    /**
+     * Resolves the template root ID and files directory on first use so the
+     * server can start without a complete environment; a missing variable
+     * surfaces as a clear error on the first export/import instead of at startup.
+     */
+    private synchronized void ensureInitialized() throws IOException {
+        if (initialized) {
+            return;
+        }
+        String rootId = templatesRootPageIdSupplier.get();
+        if (rootId == null || !rootId.matches("\\d+")) {
+            throw new IllegalStateException("CONFLUENCE_TEMPLATES_ROOT_ID must be set to a numeric Confluence page ID");
+        }
+        String filesDirectory = filesDirectorySupplier.get();
+        if (filesDirectory == null || filesDirectory.isBlank()) {
+            throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATE_FILES_DIR");
+        }
+        Path directory = Path.of(filesDirectory);
+        Files.createDirectories(directory);
+        this.templatesRootPageId = rootId;
+        this.filesRoot = directory.toRealPath();
+        this.initialized = true;
     }
 
     public String exportTemplate(String pageId, String relativeFilePath) throws IOException, InterruptedException {
+        ensureInitialized();
         Path target = resolveWritePath(relativeFilePath);
         JsonNode page = readPage(pageId);
         requireWithinTemplateTree(page);
@@ -73,6 +108,7 @@ public final class TemplateFileService {
     public String importTemplate(String mode, String relativeFilePath, String parentPageId,
                                  String pageId, UserConfirmationProvider confirmationProvider)
             throws IOException, InterruptedException {
+        ensureInitialized();
         if (!"create".equals(mode) && !"update".equals(mode)) {
             throw new IllegalArgumentException("mode must be 'create' or 'update'");
         }

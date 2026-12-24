@@ -37,13 +37,11 @@ public class ConfluenceMcpServer {
     public static void main(String[] args) throws Exception {
         ConfluenceClient confluenceClient = new ConfluenceClient();
         TemplateService templateService = new TemplateService(confluenceClient);
-        String templatesRootId = requiredTemplatesRootId();
-        String templateFilesDirectory = System.getenv("CONFLUENCE_TEMPLATE_FILES_DIR");
-        if (templateFilesDirectory == null || templateFilesDirectory.isBlank()) {
-            throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATE_FILES_DIR");
-        }
+        // Конфигурация разрешается лениво при первом вызове инструмента, чтобы
+        // сервер мог стартовать и зарегистрировать инструменты без полного окружения.
         TemplateFileService templateFileService = new TemplateFileService(
-                confluenceClient, templatesRootId, templateFilesDirectory);
+                confluenceClient, ConfluenceMcpServer::requiredTemplatesRootId,
+                () -> System.getenv("CONFLUENCE_TEMPLATE_FILES_DIR"));
 
         // Elicitation infrastructure (Phase 1.5): validated fail-fast at
         // startup. The request timeout is applied globally to the SDK; the
@@ -73,7 +71,7 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("get_page_version", createGetPageVersionTool(confluenceClient)));
         server.addTool(withLogging("get_page_template", createGetPageTemplateTool(confluenceClient, templateService, () -> requiredTemplatesRootId())));
         server.addTool(withLogging("list_templates", createListTemplatesTool(
-                () -> templatesRootId,
+                ConfluenceMcpServer::requiredTemplatesRootId,
                 templateService::listTemplates
         )));
         server.addTool(withLogging("export_template", createExportTemplateTool(templateFileService)));
@@ -83,7 +81,7 @@ public class ConfluenceMcpServer {
         PageService pageService = new PageService(confluenceClient);
         server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
         DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient,
-                System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), templatesRootId);
+                System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"));
         server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
         DocumentUpdateService documentUpdateService = new DocumentUpdateService(confluenceClient);
@@ -99,6 +97,7 @@ public class ConfluenceMcpServer {
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
+        logMissingConfiguration();
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, list_page_versions, get_page_version, get_page_template, "
                 + "list_templates, export_template, import_template, create_page, create_document, update_page, create_document_update, "
@@ -386,6 +385,32 @@ public class ConfluenceMcpServer {
             throw new IllegalStateException("CONFLUENCE_TEMPLATES_ROOT_ID must contain digits only");
         }
         return value.trim();
+    }
+
+    /**
+     * Logs a WARN with the list of missing required environment variables so
+     * operators see the misconfiguration at startup; the server still starts
+     * and the error surfaces on the first tool call that needs the variable.
+     */
+    private static void logMissingConfiguration() {
+        String[] required = {
+                "CONFLUENCE_BASE_URL",
+                "CONFLUENCE_TOKEN",
+                "CONFLUENCE_TEMPLATES_ROOT_ID",
+                "CONFLUENCE_TEMPLATE_FILES_DIR",
+                "CONFLUENCE_DRAFTS_PARENT_ID"
+        };
+        List<String> missing = new java.util.ArrayList<>();
+        for (String name : required) {
+            String value = System.getenv(name);
+            if (value == null || value.isBlank()) {
+                missing.add(name);
+            }
+        }
+        if (!missing.isEmpty()) {
+            log.warn("Missing required environment variables (tools will fail until they are set): {}",
+                    String.join(", ", missing));
+        }
     }
 
     @FunctionalInterface
