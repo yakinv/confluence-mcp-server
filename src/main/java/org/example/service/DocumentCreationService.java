@@ -1,8 +1,9 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
 import org.example.model.CreateDocumentResult;
@@ -17,15 +18,15 @@ public final class DocumentCreationService {
     private final String templatesRootPageId;
 
     public DocumentCreationService(ConfluenceGateway client) {
-        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
+        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), JsonMapper.shared());
     }
 
     public DocumentCreationService(ConfluenceGateway client, String draftsParentId) {
-        this(client, draftsParentId, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
+        this(client, draftsParentId, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), JsonMapper.shared());
     }
 
     public DocumentCreationService(ConfluenceGateway client, String draftsParentId, String templatesRootPageId) {
-        this(client, draftsParentId, templatesRootPageId, new ObjectMapper());
+        this(client, draftsParentId, templatesRootPageId, JsonMapper.shared());
     }
 
     DocumentCreationService(
@@ -353,7 +354,7 @@ public final class DocumentCreationService {
     }
 
     private static ObjectNode details(Object... pairs) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         ObjectNode node = mapper.createObjectNode();
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             String key = (String) pairs[i];

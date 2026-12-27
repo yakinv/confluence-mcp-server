@@ -1,8 +1,9 @@
 package org.example;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.confirmation.ConfirmationOutcome;
 import org.example.confirmation.ConfirmationResult;
 import org.example.service.TemplateFileService;
@@ -18,7 +19,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TemplateFileServiceTest {
-    private static final ObjectMapper M = new ObjectMapper();
+    private static final ObjectMapper M = JsonMapper.shared();
     @TempDir Path temp;
 
     @Test void exportsOnlyTemplateTitleAndStorageBody() throws Exception {

@@ -1,11 +1,12 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.BigIntegerNode;
-import com.fasterxml.jackson.databind.node.IntNode;
-import com.fasterxml.jackson.databind.node.LongNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.BigIntegerNode;
+import tools.jackson.databind.node.IntNode;
+import tools.jackson.databind.node.LongNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.model.ContentPropertyRecord;
 import org.example.ConfluenceGateway;
 
@@ -19,7 +20,7 @@ public final class ContentPropertyService {
     private final ObjectMapper mapper;
 
     public ContentPropertyService(ConfluenceGateway client) {
-        this(client, new ObjectMapper());
+        this(client, JsonMapper.shared());
     }
 
     ContentPropertyService(ConfluenceGateway client, ObjectMapper mapper) {

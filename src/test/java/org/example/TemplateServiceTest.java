@@ -38,7 +38,7 @@ class TemplateServiceTest {
     @AfterEach void stopServer() { if (server != null) server.stop(0); }
 
     @Test void listsDirectChildrenWithoutReadingContentProperties() throws Exception {
-        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(new TemplateService(client).listTemplates("900", 0, 25));
+        var json = tools.jackson.databind.json.JsonMapper.shared().readTree(new TemplateService(client).listTemplates("900", 0, 25));
         assertEquals(1, json.path("results").size());
         assertEquals("101", json.path("results").get(0).path("id").asText());
     }

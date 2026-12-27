@@ -1,8 +1,9 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationOutcome;
@@ -25,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DocumentUpdateServiceTest {
-    private static final ObjectMapper M = new ObjectMapper();
+    private static final ObjectMapper M = JsonMapper.shared();
     private static final String SOURCE = "100";
     private static final String DRAFTS = "99";
 

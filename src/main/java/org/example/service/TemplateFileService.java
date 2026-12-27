@@ -1,8 +1,9 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationField;
 import org.example.confirmation.ConfirmationRequest;
@@ -30,12 +31,12 @@ public final class TemplateFileService {
     private Path filesRoot;
 
     public TemplateFileService(ConfluenceGateway gateway, String templatesRootPageId, String filesDirectory) throws IOException {
-        this(gateway, () -> templatesRootPageId, () -> filesDirectory, new ObjectMapper());
+        this(gateway, () -> templatesRootPageId, () -> filesDirectory, JsonMapper.shared());
     }
 
     public TemplateFileService(ConfluenceGateway gateway, Supplier<String> templatesRootPageIdSupplier,
                                Supplier<String> filesDirectorySupplier) {
-        this(gateway, templatesRootPageIdSupplier, filesDirectorySupplier, new ObjectMapper());
+        this(gateway, templatesRootPageIdSupplier, filesDirectorySupplier, JsonMapper.shared());
     }
 
     TemplateFileService(ConfluenceGateway gateway, String templatesRootPageId, Path filesDirectory, ObjectMapper mapper) throws IOException {

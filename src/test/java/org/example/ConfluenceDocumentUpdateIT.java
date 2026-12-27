@@ -1,8 +1,9 @@
 package org.example;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.config.ConfluenceConfig;
 import org.example.confirmation.ConfirmationOutcome;
 import org.example.confirmation.ConfirmationResult;
@@ -21,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Live test for the simplified working-copy update workflow. */
 class ConfluenceDocumentUpdateIT {
-    private static final ObjectMapper M = new ObjectMapper();
+    private static final ObjectMapper M = JsonMapper.shared();
 
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")

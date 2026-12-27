@@ -1,7 +1,8 @@
 package org.example;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.example.config.ConfluenceConfig;
 import org.example.service.PageService;
 import org.example.service.DocumentCreationService;
@@ -20,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * document that an LLM would prepare from the selected template instructions.
  */
 class DocumentPreparationIntegrationTest {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.shared();
 
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")

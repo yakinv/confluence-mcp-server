@@ -1,6 +1,6 @@
 package org.example.model;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 /** A Content Property together with the Confluence property version used for optimistic locking. */
 public record ContentPropertyRecord(

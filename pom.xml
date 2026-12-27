@@ -26,19 +26,19 @@
             <version>${mcp.version}</version>
         </dependency>
 
-        <!-- MCP JSON implementation based on Jackson 2 -->
+        <!-- MCP JSON implementation based on Jackson 3 -->
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>
-            <artifactId>mcp-json-jackson2</artifactId>
+            <artifactId>mcp-json-jackson3</artifactId>
             <version>${mcp.version}</version>
         </dependency>
 
-        <!-- Jackson is used directly (ObjectMapper/JsonNode) but arrives transitively from
-             mcp-json-jackson2; declare it explicitly to pin the effective version. -->
+        <!-- Jackson 3 is used directly (ObjectMapper/JsonNode) but arrives transitively from
+             mcp-json-jackson3; declare it explicitly to pin the effective version. -->
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <version>2.22.4</version>
+            <version>3.1.8</version>
         </dependency>
 
         <!-- Unit tests -->

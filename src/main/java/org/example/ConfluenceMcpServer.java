@@ -1,8 +1,9 @@
 package org.example;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.config.ElicitationConfig;
 import org.example.confirmation.ElicitationConfirmationProvider;
 import org.example.confirmation.ExchangeElicitationTransport;
@@ -547,7 +548,7 @@ public class ConfluenceMcpServer {
 
     static McpServerFeatures.SyncToolSpecification createCreatePageTool(
             PageService pageService) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -591,7 +592,7 @@ public class ConfluenceMcpServer {
 
     static McpServerFeatures.SyncToolSpecification createCreateDocumentTool(
             DocumentCreationService documentCreationService) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -638,7 +639,7 @@ public class ConfluenceMcpServer {
     }
 
     static McpServerFeatures.SyncToolSpecification createUpdatePageTool(PageService pageService) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -771,7 +772,7 @@ private static McpSchema.CallToolResult failure(Exception e) {
 
     static McpServerFeatures.SyncToolSpecification createCreateDocumentUpdateTool(
             DocumentUpdateService documentUpdateService) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -803,7 +804,7 @@ private static McpSchema.CallToolResult failure(Exception e) {
     static McpServerFeatures.SyncToolSpecification createApproveDocumentUpdateTool(
             DocumentUpdateService documentUpdateService,
             java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of("working_page_id", Map.of("type", "string",
@@ -832,7 +833,7 @@ private static McpSchema.CallToolResult failure(Exception e) {
     static McpServerFeatures.SyncToolSpecification createDiscardDocumentDraftTool(
             DraftDiscardService discardService,
             java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = JsonMapper.shared();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of("page_id", Map.of("type", "string",

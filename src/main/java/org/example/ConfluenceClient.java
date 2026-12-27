@@ -1,8 +1,9 @@
 package org.example;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.example.config.ConfluenceConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,7 +22,7 @@ import java.util.function.Supplier;
 public class ConfluenceClient implements ConfluenceGateway {
 
     private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.shared();
 
     private final Supplier<ConfluenceConfig> configSupplier;
     private final HttpClient httpClient;
@@ -232,7 +233,7 @@ public class ConfluenceClient implements ConfluenceGateway {
         final JsonNode parent;
         try {
             parent = MAPPER.readTree(parentJson);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IOException("Could not parse the configured drafts parent page returned by Confluence", e);
         }
         String returnedId = parent.path("id").asText("");

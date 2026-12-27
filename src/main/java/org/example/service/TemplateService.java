@@ -1,7 +1,8 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.example.ConfluenceClient;
 
 import java.io.IOException;
@@ -12,7 +13,7 @@ public final class TemplateService {
     private final ObjectMapper mapper;
 
     public TemplateService(ConfluenceClient client) {
-        this(client, new ObjectMapper());
+        this(client, JsonMapper.shared());
     }
 
     TemplateService(ConfluenceClient client, ObjectMapper mapper) {

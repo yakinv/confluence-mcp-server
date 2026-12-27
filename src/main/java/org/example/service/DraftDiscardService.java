@@ -1,7 +1,8 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationRequest;
@@ -20,10 +21,10 @@ public final class DraftDiscardService {
     private final String draftsParentId;
 
     public DraftDiscardService(ConfluenceGateway client) {
-        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), new ObjectMapper());
+        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), JsonMapper.shared());
     }
     public DraftDiscardService(ConfluenceGateway client, String draftsParentId) {
-        this(client, draftsParentId, new ObjectMapper());
+        this(client, draftsParentId, JsonMapper.shared());
     }
     DraftDiscardService(ConfluenceGateway client, String draftsParentId, ObjectMapper mapper) {
         this.client = client;
