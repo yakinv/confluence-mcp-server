@@ -25,7 +25,7 @@ public class ConfluenceClient implements ConfluenceGateway {
     private static final ObjectMapper MAPPER = JsonMapper.shared();
 
     private final Supplier<ConfluenceConfig> configSupplier;
-    private final HttpClient httpClient;
+    private volatile HttpClient httpClient;
     private volatile ConfluenceConfig config;
     private String authorization;
 
@@ -39,7 +39,8 @@ public class ConfluenceClient implements ConfluenceGateway {
 
     ConfluenceClient(Supplier<ConfluenceConfig> configSupplier) {
         this.configSupplier = configSupplier;
-        this.httpClient = HttpClient.newBuilder().build();
+        // The client is built lazily together with the rest of the configuration.
+        // This is required because the server must be able to start without env vars.
     }
 
     /**
@@ -52,6 +53,9 @@ public class ConfluenceClient implements ConfluenceGateway {
             ConfluenceConfig resolved = configSupplier.get();
             this.config = resolved;
             this.authorization = "Bearer " + resolved.token();
+            this.httpClient = HttpClient.newBuilder()
+                    .connectTimeout(resolved.connectTimeout())
+                    .build();
         }
         return config;
     }
@@ -143,6 +147,11 @@ public class ConfluenceClient implements ConfluenceGateway {
         }
         
         if (link.isAbsolute()) {
+            URI base = URI.create(config.baseUrl());
+            if (!sameOrigin(base, link)) {
+                throw new IllegalArgumentException(
+                        "Invalid Confluence page link: URL origin differs from CONFLUENCE_BASE_URL");
+            }
             return link.toString();
         }
         URI base = URI.create(config.baseUrl());
@@ -216,6 +225,23 @@ public class ConfluenceClient implements ConfluenceGateway {
         }
         
         return pageIdCount > 1;
+    }
+
+    private static boolean sameOrigin(URI left, URI right) {
+        return left.getScheme() != null
+                && right.getScheme() != null
+                && left.getHost() != null
+                && right.getHost() != null
+                && left.getScheme().equalsIgnoreCase(right.getScheme())
+                && left.getHost().equalsIgnoreCase(right.getHost())
+                && effectivePort(left) == effectivePort(right);
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     /** Lists pages in the space containing the configured drafts parent page. */

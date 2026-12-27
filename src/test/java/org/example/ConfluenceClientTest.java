@@ -489,9 +489,16 @@ class ConfluenceClientTest {
     @Test
     void absoluteConfluenceUrlHandlesAbsoluteUrlWithPageId() {
         ConfluenceClient client = client();
-        String result = client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=2326575");
+        String result = client.absoluteConfluenceUrl(baseUrl + "/pages/viewpage.action?pageId=2326575");
         assertNotNull(result);
-        assertEquals("http://localhost:8090/pages/viewpage.action?pageId=2326575", result);
+        assertEquals(baseUrl + "/pages/viewpage.action?pageId=2326575", result);
+    }
+
+    @Test
+    void absoluteConfluenceUrlRejectsDifferentOrigin() {
+        ConfluenceClient client = client();
+        assertThrows(IllegalArgumentException.class,
+                () -> client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=2326575"));
     }
 
     @Test
@@ -551,7 +558,7 @@ class ConfluenceClientTest {
     void absoluteConfluenceUrlHandlesFragmentWithoutDuplicatePageIds() {
         ConfluenceClient client = client();
         // Test with URL that has pageId in fragment - should NOT be rejected 
-        String result = client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=123#section&pageId=456");
+        String result = client.absoluteConfluenceUrl(baseUrl + "/pages/viewpage.action?pageId=123#section&pageId=456");
         assertNotNull(result);
         assertTrue(result.contains("?pageId=123"), "Should preserve pageId in query");
         assertTrue(result.contains("#section&pageId=456"), "Should preserve fragment with pageId");

@@ -37,9 +37,7 @@ class LazyConfigurationTest {
         Exception error = assertThrows(Exception.class,
                 () -> service.exportTemplate("10", "out.json"));
 
-        assertTrue(error.getMessage().contains("CONFLUENCE_TEMPLATES_ROOT_ID")
-                        || error.getMessage().contains("CONFLUENCE_TEMPLATE_FILES_DIR"),
-                error.getMessage());
+        assertEquals("Environment variable is not set: CONFLUENCE_TEMPLATES_ROOT_ID", error.getMessage());
     }
 
     @Test

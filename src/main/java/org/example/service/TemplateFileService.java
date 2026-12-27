@@ -61,6 +61,9 @@ public final class TemplateFileService {
             return;
         }
         String rootId = templatesRootPageIdSupplier.get();
+        if (rootId == null || rootId.isBlank()) {
+            throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATES_ROOT_ID");
+        }
         if (rootId == null || !rootId.matches("\\d+")) {
             throw new IllegalStateException("CONFLUENCE_TEMPLATES_ROOT_ID must be set to a numeric Confluence page ID");
         }
@@ -69,9 +72,16 @@ public final class TemplateFileService {
             throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATE_FILES_DIR");
         }
         Path directory = Path.of(filesDirectory);
+        if (Files.exists(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && Files.isSymbolicLink(directory)) {
+            throw new IOException("CONFLUENCE_TEMPLATE_FILES_DIR must not be a symbolic link");
+        }
         Files.createDirectories(directory);
         this.templatesRootPageId = rootId;
         this.filesRoot = directory.toRealPath();
+        if (!Files.isDirectory(this.filesRoot)) {
+            throw new IOException("CONFLUENCE_TEMPLATE_FILES_DIR must be a directory");
+        }
         this.initialized = true;
     }
 
@@ -147,6 +157,7 @@ public final class TemplateFileService {
         }
         JsonNode current = readPage(pageId);
         requireWithinTemplateTree(current);
+        String currentParentId = lastAncestorId(current);
         String spaceKey = requiredText(current.path("space"), "key");
         JsonNode versionNode = current.path("version").path("number");
         if (!versionNode.isIntegralNumber() || !versionNode.canConvertToInt()) {
@@ -177,6 +188,10 @@ public final class TemplateFileService {
         gateway.updatePage(pageId, mapper.writeValueAsString(payload));
         JsonNode updated = readPage(pageId);
         verifyImportedContent(updated, title, storage);
+        requireWithinTemplateTree(updated);
+        if (!currentParentId.equals(lastAncestorId(updated))) {
+            throw new IOException("Updated template location could not be verified");
+        }
         int updatedVersion = updated.path("version").path("number").asInt(0);
         if (updatedVersion != currentVersion + 1) throw new IOException("Updated template version could not be verified");
         return mapper.writeValueAsString(mapper.createObjectNode()
@@ -217,6 +232,12 @@ public final class TemplateFileService {
         if (!ancestors.isArray()) return false;
         for (JsonNode ancestor : ancestors) if (templatesRootPageId.equals(ancestor.path("id").asText())) return true;
         return false;
+    }
+
+    private static String lastAncestorId(JsonNode page) {
+        JsonNode ancestors = page.path("ancestors");
+        if (!ancestors.isArray() || ancestors.isEmpty()) return "";
+        return ancestors.get(ancestors.size() - 1).path("id").asText("");
     }
 
     private Path resolveReadPath(String relative) throws IOException {
