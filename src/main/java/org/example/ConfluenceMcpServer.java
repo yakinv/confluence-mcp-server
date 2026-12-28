@@ -111,7 +111,7 @@ public class ConfluenceMcpServer {
             try {
                 server.close();
             } catch (Exception e) {
-                log.warn("Error closing MCP server: {}", e.getMessage());
+                log.warn("Error closing MCP server: {}", e.getClass().getSimpleName());
             }
         }));
     }
@@ -120,7 +120,7 @@ public class ConfluenceMcpServer {
      * Оборачивает обработчик инструмента, логируя имя инструмента,
      * длительность выполнения и исход вызова.
      */
-    private static McpServerFeatures.SyncToolSpecification withLogging(
+    static McpServerFeatures.SyncToolSpecification withLogging(
             String toolName,
             McpServerFeatures.SyncToolSpecification spec) {
 
@@ -142,8 +142,8 @@ public class ConfluenceMcpServer {
                         return result;
                     } catch (Exception e) {
                         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
-                        log.warn("Tool call failed: {} ({} ms): {}", toolName, elapsedMs, e.toString());
-                        throw e;
+                        log.warn("Tool call failed: {} ({} ms): {}", toolName, elapsedMs, e.getClass().getSimpleName());
+                        return failure(e);
                     }
                 })
                 .build();
@@ -754,11 +754,24 @@ private static McpSchema.CallToolResult success(String text) {
                 .build();
     }
 
-private static McpSchema.CallToolResult failure(Exception e) {
-        String message = e.getMessage();
-
-        if (message == null || message.isBlank()) {
-            message = e.getClass().getSimpleName();
+    private static McpSchema.CallToolResult failure(Exception e) {
+        // Only application validation messages and status-only API errors are public.
+        String message = "Confluence operation failed";
+        if (e instanceof ConfluenceApiException api) {
+            message = api.getMessage();
+        } else if (e instanceof IllegalArgumentException || e instanceof IllegalStateException) {
+            String detail = e.getMessage();
+            if (detail != null && (detail.matches("Environment variable is not set: CONFLUENCE_[A-Z_]+")
+                    || detail.matches("Argument '[a-z_]+' must be (a non-empty string|a string|an integer|a boolean|a positive integer)")
+                    || detail.matches("(start|limit|version|pageId|title|content|file_path|mode|page_id|parent_page_id|CONFLUENCE_[A-Z_]+) (must|is) [a-zA-Z0-9 _'.-]+")
+                    || detail.equals("The requested page is not inside the configured templates hierarchy"))) {
+                message = detail;
+            } else {
+                message = "Invalid arguments or configuration";
+            }
+        } else if (e instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+            message = "Confluence operation interrupted";
         }
 
         return McpSchema.CallToolResult.builder()

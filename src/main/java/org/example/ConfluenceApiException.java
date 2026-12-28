@@ -2,28 +2,22 @@ package org.example;
 
 import java.io.IOException;
 
-/** An HTTP error returned by Confluence; response details are available only to same-package diagnostics. */
+/** A status-only error. Never retain upstream response content. */
 public final class ConfluenceApiException extends IOException {
     private final int statusCode;
-    private final String responseBody;
 
     public ConfluenceApiException(int statusCode) {
-        this(statusCode, null);
-    }
-
-    public ConfluenceApiException(int statusCode, String responseBody) {
         super(buildMessage(statusCode));
         this.statusCode = statusCode;
-        this.responseBody = responseBody;
     }
 
     public int statusCode() {
         return statusCode;
     }
 
-    /** Package-private: available to same-package integration tests, never included in MCP messages. */
-    String responseBodyForDiagnostics() {
-        return responseBody;
+    /** Kept for callers compiled against the old constructor. */
+    public ConfluenceApiException(int statusCode, String ignoredBody) {
+        this(statusCode);
     }
 
     private static String buildMessage(int statusCode) {

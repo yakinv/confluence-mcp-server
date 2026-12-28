@@ -433,46 +433,63 @@ public class ConfluenceClient implements ConfluenceGateway {
         return sendRequest("GET", uri, null);
     }
 
+    private static String safeRoute(URI uri) {
+        String path = uri.getRawPath();
+        String base = "/rest/api/content";
+        if (path.endsWith(base + "/search")) return base + "/search";
+        if (path.endsWith(base)) return base;
+        if (path.contains("/property/")) return base + "/{id}/property/{key}";
+        for (String suffix : new String[]{"/version", "/child/page", "/child/attachment", "/property"}) {
+            if (path.endsWith(suffix)) return base + "/{id}" + suffix;
+        }
+        return base + "/{id}";
+    }
+
     /** Sends an HTTP request and applies shared timeout, headers, and error handling. */
     String sendRequest(String method, URI uri, String body)
             throws IOException, InterruptedException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(uri)
-                .timeout(config.requestTimeout())
-                .header("Authorization", authorization)
-                .header("Accept", "application/json");
-
-        HttpRequest.BodyPublisher publisher;
-        if (body == null) {
-            publisher = HttpRequest.BodyPublishers.noBody();
-        } else {
-            builder.header("Content-Type", "application/json; charset=utf-8");
-            publisher = HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8);
-        }
-
-        HttpRequest request = builder.method(method, publisher).build();
-        final HttpResponse<String> response;
+        String route = safeRoute(uri);
         long startNanos = System.nanoTime();
+        final HttpResponse<String> response;
         try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(uri)
+                    .timeout(config.requestTimeout())
+                    .header("Authorization", authorization)
+                    .header("Accept", "application/json");
+
+            HttpRequest.BodyPublisher publisher;
+            if (body == null) {
+                publisher = HttpRequest.BodyPublishers.noBody();
+            } else {
+                builder.header("Content-Type", "application/json; charset=utf-8");
+                publisher = HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8);
+            }
+
+            HttpRequest request = builder.method(method, publisher).build();
             response = httpClient.send(
                     request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw e;
+            log.warn("Confluence API request interrupted: {} {}", method, route);
+            throw new InterruptedException("Confluence request interrupted");
+        } catch (IOException | RuntimeException e) {
+            log.warn("Confluence API transport failure: {} {} ({})", method, route, e.getClass().getSimpleName());
+            throw new IOException("Confluence transport failure");
         }
 
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
         int status = response.statusCode();
         if (status < 200 || status >= 300) {
             log.warn("Confluence API request failed: {} {} -> {} ({} ms)",
-                    method, uri, status, elapsedMs);
+                    method, route, status, elapsedMs);
             // Do not return the raw response body to the model: it may contain
             // internal diagnostics or sensitive content.
-            throw new ConfluenceApiException(status, response.body());
+            throw new ConfluenceApiException(status);
         }
         log.info("Confluence API request ok: {} {} -> {} ({} ms)",
-                method, uri, status, elapsedMs);
+                method, route, status, elapsedMs);
         return response.body();
     }
 

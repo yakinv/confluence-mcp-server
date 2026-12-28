@@ -112,8 +112,9 @@ class UpdateToolsTest {
     @Test
     void discardDocumentDraftStopsWithoutDeletingWhenDeclined() {
         TestConfluenceClient client = new TestConfluenceClient();
+        client.stubPage("555001", "{\"id\":\"555001\",\"type\":\"page\",\"space\":{\"key\":\"DEV\"}}");
         client.stubPage("777", "{\"type\":\"page\",\"id\":\"777\",\"title\":\"Draft\","
-                + "\"space\":{\"key\":\"DEV\"},\"version\":{\"number\":1},\"ancestors\":[{\"id\":\"555001\"}]}");
+                + "\"body\":{\"storage\":{\"value\":\"draft\"}},\"space\":{\"key\":\"DEV\"},\"version\":{\"number\":1},\"ancestors\":[{\"id\":\"555001\"}]}");
         client.stubError("getContentProperty", 404);
         DraftDiscardService service = new DraftDiscardService(client, "555001");
 

@@ -70,10 +70,10 @@ The location, contents, and lifetime of template files are under the control of 
 
 - a startup message listing the registered tools and the Elicitation timeout/concurrency settings;
 - for each tool call: the tool name, its duration, and whether it succeeded or failed;
-- for each Confluence HTTP request: the HTTP method, the request URI, the response status code, and the duration;
+- for each Confluence HTTP request: the HTTP method, a route template with placeholders for IDs and property keys, the response status code and duration when available, or a transport failure category;
 - a warning listing the **names** of any required environment variables that are missing at startup.
 
-Because the request URI is logged, values that appear in the query string — such as search query text, space keys, page IDs, and page titles — may appear in stderr logs. The **token is not logged**, and Confluence **response bodies are not logged**.
+The application's HTTP diagnostics omit the host, context path, query string (including CQL), authorization and other headers, request and response bodies, and exception messages, causes and stack traces. HTTP errors returned to MCP use status-based descriptions. Successful read tools still return requested content to the client. This describes the server's own logging at the supplied settings. MCP hosts, proxies and separately enabled protocol tracing have their own logging policies.
 
 The server does not write log files to disk. Where stderr output is retained (for example, captured by the host process or a terminal) is determined by the environment in which the server is run, not by the server itself.
 

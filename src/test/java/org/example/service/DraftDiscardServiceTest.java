@@ -9,6 +9,8 @@ import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationOutcome;
 import org.example.confirmation.ConfirmationResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -68,6 +70,42 @@ class DraftDiscardServiceTest {
         assertEquals(0, gw.deleteCalls);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"title", "body", "version", "move", "property", "revision", "removed", "source", "ordinary"})
+    void refusesStaleDeletion(String change) throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.addPage("10", "Original", null);
+        gw.addPage("20", "Draft", "99");
+        if (!change.equals("ordinary")) gw.addUpdateProperty("20");
+        var result = new DraftDiscardService(gw, "99").discard("20", request -> {
+            ObjectNode page = gw.pages.get("20");
+            ObjectNode property = gw.properties.get("20");
+            switch (change) {
+                case "title" -> page.put("title", "changed");
+                case "body", "ordinary" -> page.putObject("body").putObject("storage").put("value", "changed");
+                case "version" -> page.putObject("version").put("number", 3);
+                case "move" -> page.putArray("ancestors").addObject().put("id", "35");
+                case "property" -> ((ObjectNode) property.path("value")).put("sourceTitle", "changed");
+                case "revision" -> property.putObject("version").put("number", 2);
+                case "removed" -> gw.properties.clear();
+                case "source" -> gw.pages.remove("10");
+            }
+            return confirmed();
+        });
+        assertEquals("DRAFT_CONFLICT", result.code());
+        assertEquals(0, gw.deleteCalls);
+        assertTrue(gw.pages.containsKey("20"));
+    }
+
+    @Test
+    void rootCannotBeDiscardedEvenWithInconsistentAncestors() throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.addPage("99", "Root", "99");
+        var result = new DraftDiscardService(gw, "99").discard("99", request -> fail());
+        assertEquals("NOT_A_DRAFT_PAGE", result.code());
+        assertEquals(0, gw.deleteCalls);
+    }
+
     private static ConfirmationResult confirmed() {
         return ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
     }
@@ -76,9 +114,11 @@ class DraftDiscardServiceTest {
         final Map<String, ObjectNode> pages = new HashMap<>();
         final Map<String, ObjectNode> properties = new HashMap<>();
         int deleteCalls;
+        FakeGateway() { addPage("99", "Drafts", null); }
         void addPage(String id, String title, String parentId) {
             ObjectNode page=M.createObjectNode(); page.put("id",id); page.put("type","page"); page.put("title",title);
             page.putObject("space").put("key","DOC"); page.putObject("version").put("number",1);
+            page.putObject("body").putObject("storage").put("value", "");
             if (parentId != null) page.putArray("ancestors").addObject().put("id", parentId);
             pages.put(id,page);
         }
@@ -86,7 +126,7 @@ class DraftDiscardServiceTest {
             ObjectNode p=M.createObjectNode(); p.put("id","1"); p.put("key","ai-document-update");
             p.putObject("version").put("number",1);
             ObjectNode value=p.putObject("value"); value.put("sourcePageId","10"); value.put("sourcePageVersion",1);
-            value.put("sourceTitle","Original"); value.put("sourceContentSha256","0".repeat(64));
+            value.put("sourceTitle","Original"); value.put("sourceContentSha256","e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
             properties.put(id,p);
         }
         @Override public String getPage(String id) throws IOException {

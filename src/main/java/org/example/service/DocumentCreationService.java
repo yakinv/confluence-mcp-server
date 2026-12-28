@@ -350,7 +350,7 @@ public final class DocumentCreationService {
     }
 
     private static String safeMessage(Exception e) {
-        return e.getMessage() == null || e.getMessage().isBlank() ? e.getClass().getSimpleName() : e.getMessage();
+        return e instanceof ConfluenceApiException api ? api.getMessage() : "Confluence operation failed";
     }
 
     private static ObjectNode details(Object... pairs) {

@@ -12,6 +12,9 @@ import org.example.confirmation.ConfirmationResult;
 import org.example.confirmation.UserConfirmationProvider;
 import org.example.model.DocumentUpdateResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -114,19 +117,78 @@ class DocumentUpdateServiceTest {
         assertFalse(gw.trashed.contains("200"));
     }
 
-    @Test
-    void alreadyAppliedUpdateSkipsPutAndOnlyDeletesCopy() throws Exception {
+    private static FakeGateway recovery() throws Exception {
         FakeGateway gw = prepared();
         gw.edit("200", "Updated", "<p>updated</p>");
         gw.edit(SOURCE, "Updated", "<p>updated</p>");
-        int before = gw.updatePageCalls;
-        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> {
-            fail("Already-applied update must not ask for confirmation again");
+        return gw;
+    }
+
+    @Test
+    void recoveryConfirmsOnlyDeletionOfTheCurrentCopy() throws Exception {
+        FakeGateway gw = recovery();
+        AtomicInteger prompts = new AtomicInteger();
+        var result = service(gw).approveDocumentUpdate("200", request -> {
+            prompts.incrementAndGet();
+            assertEquals("approve_document_update_cleanup", request.operationType());
+            assertEquals("200", request.pageId());
+            assertEquals("Updated", request.pageTitle());
+            assertEquals(version(gw.page("200")), request.pageVersion());
+            assertEquals(0, gw.deleteCalls);
             return confirmed();
         });
         assertTrue(result.success(), result.error_message());
-        assertEquals(before, gw.updatePageCalls);
+        assertTrue(result.applied());
+        assertTrue(result.working_copy_deleted());
+        assertEquals(1, prompts.get());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(1, gw.deleteCalls);
         assertTrue(gw.trashed.contains("200"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ConfirmationOutcome.class, mode = EnumSource.Mode.EXCLUDE, names = "CONFIRMED")
+    void recoveryRequiresExplicitConsent(ConfirmationOutcome outcome) throws Exception {
+        FakeGateway gw = recovery();
+        var result = service(gw).approveDocumentUpdate("200", request -> ConfirmationResult.of(outcome));
+        assertFalse(result.success());
+        assertEquals(outcome.name(), result.confirmation_outcome());
+        assertTrue(result.applied());
+        assertFalse(result.working_copy_deleted());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"title", "body", "version", "move", "space", "property", "revision", "missing", "self", "gone"})
+    void recoveryRejectsStaleWorkingCopy(String mutation) throws Exception {
+        FakeGateway gw = recovery();
+        var result = service(gw).approveDocumentUpdate("200", request -> {
+            change(gw, mutation);
+            return confirmed();
+        });
+        assertEquals("APPLIED_CLEANUP_FAILED", result.code());
+        assertTrue(result.applied());
+        assertFalse(result.working_copy_deleted());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"edit", "move", "gone"})
+    void recoveryRechecksOriginalAfterPrompt(String mutation) throws Exception {
+        FakeGateway gw = recovery();
+        var result = service(gw).approveDocumentUpdate("200", request -> {
+            switch (mutation) {
+                case "edit" -> gw.edit(SOURCE, "External", "keep");
+                case "move" -> gw.moveParent(SOURCE, "31");
+                case "gone" -> gw.pages.remove(SOURCE);
+            }
+            return confirmed();
+        });
+        assertEquals("SOURCE_CONFLICT", result.code());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
     }
 
     @Test
@@ -150,13 +212,181 @@ class DocumentUpdateServiceTest {
         assertFalse(result.success());
         assertEquals("APPLIED_CLEANUP_FAILED", result.code());
         assertTrue(result.applied());
+        assertEquals(1, gw.updatePageCalls);
+        assertEquals(1, gw.deleteCalls);
+        assertTrue(result.error_message().contains("HTTP 503"));
         assertEquals("Updated", gw.page(SOURCE).path("title").asText());
         assertFalse(gw.trashed.contains("200"));
     }
 
+    private static void change(FakeGateway gw, String change) {
+        ObjectNode page = gw.pages.get("200");
+        ObjectNode property = gw.props.get("200").get("ai-document-update");
+        ObjectNode value = (ObjectNode) property.path("value");
+        switch (change) {
+            case "title" -> page.put("title", "Later");
+            case "body" -> page.putObject("body").putObject("storage").put("value", "Later");
+            case "version" -> page.putObject("version").put("number", 9);
+            case "move" -> gw.moveParent("200", "25");
+            case "nested" -> page.withArray("ancestors").addObject().put("id", "35");
+            case "space" -> page.putObject("space").put("key", "OTHER");
+            case "revision" -> property.putObject("version").put("number", 2);
+            case "property" -> value.put("sourceTitle", "Changed");
+            case "missing" -> gw.props.clear();
+            case "extra" -> value.put("unexpected", true);
+            case "type" -> value.put("sourcePageVersion", "5");
+            case "future" -> value.put("sourcePageVersion", 8);
+            case "self" -> value.put("sourcePageId", "200");
+            case "alias" -> value.put("sourcePageId", "0200");
+            case "source" -> gw.pages.remove(SOURCE);
+            case "gone" -> gw.pages.remove("200");
+            default -> fail(change);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"title", "body", "version", "move", "nested", "space", "revision", "property", "missing", "gone"})
+    void rejectsChangesDuringConfirmation(String change) throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Edited", "new");
+        var result = service(gw).approveDocumentUpdate("200", request -> {
+            change(gw, change);
+            return confirmed();
+        });
+        assertEquals("WORKING_COPY_CONFLICT", result.code());
+        assertFalse(result.applied());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "extra", "type", "future", "self", "alias", "source", "move", "space", "property"})
+    void invalidCopyNeverReachesConfirmation(String change) throws Exception {
+        FakeGateway gw = prepared();
+        change(gw, change);
+        assertFalse(service(gw).approveDocumentUpdate("200", request -> fail()).success());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"title", "body", "version", "move", "revision", "property", "extra", "gone"})
+    void cleanupConflictAfterVerifiedPut(String change) throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Approved", "new");
+        gw.afterPut = () -> change(gw, change);
+        var result = service(gw).approveDocumentUpdate("200", request -> confirmed());
+        assertEquals("APPLIED_CLEANUP_FAILED", result.code());
+        assertTrue(result.applied());
+        assertFalse(result.working_copy_deleted());
+        assertTrue(result.error_message().contains("Original updated"));
+        assertEquals(1, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+        assertEquals("new", body(gw.page(SOURCE)));
+    }
+
+    @Test
+    void changedSourcePreventsNoOpCleanup() throws Exception {
+        FakeGateway gw = prepared();
+        var result = service(gw).approveDocumentUpdate("200", request -> {
+            gw.edit(SOURCE, "External", "keep");
+            return confirmed();
+        });
+        assertEquals("SOURCE_CONFLICT", result.code());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @Test
+    void verificationFailureDoesNotRepeatPutOrDelete() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Approved", "new");
+        gw.afterPut = () -> gw.unreadable = SOURCE;
+        var result = service(gw).approveDocumentUpdate("200", request -> confirmed());
+        assertEquals("APPLIED_VERIFICATION_FAILED", result.code());
+        assertTrue(result.applied());
+        assertEquals(1, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+        gw.unreadable = null;
+        assertTrue(service(gw).approveDocumentUpdate("200", request -> {
+            assertEquals("approve_document_update_cleanup", request.operationType());
+            return confirmed();
+        }).success());
+        assertEquals(1, gw.updatePageCalls);
+        assertEquals(1, gw.deleteCalls);
+    }
+
+    @Test
+    void neverApproveRootEvenWithWorkingCopyProperty() throws Exception {
+        FakeGateway gw = prepared();
+        gw.props.put(DRAFTS, gw.props.get("200"));
+        gw.moveParent(DRAFTS, DRAFTS);
+        var result = service(gw).approveDocumentUpdate(DRAFTS, request -> fail());
+        assertEquals("NOT_A_DRAFT_PAGE", result.code());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @Test
+    void concurrentSourceEditRejectsStalePut() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Approved", "new");
+        var result = service(gw).approveDocumentUpdate("200", request -> {
+            gw.edit(SOURCE, "External", "keep");
+            return confirmed();
+        });
+        assertFalse(result.applied());
+        assertEquals("SOURCE_CONFLICT", result.code());
+        assertEquals("keep", body(gw.page(SOURCE)));
+        assertEquals(1, gw.updatePageCalls);
+        assertEquals(0, gw.deleteCalls);
+    }
+
+    @Test
+    void creationRequiresSameSpaceButExistingCopyCanSurviveSourceMove() throws Exception {
+        FakeGateway gw = prepared();
+        gw.pages.get(SOURCE).putObject("space").put("key", "OTHER");
+        assertEquals("INVALID_DRAFTS_PARENT", service(gw).createDocumentUpdate(SOURCE, "again").code());
+        assertEquals(201, gw.nextId);
+        change(gw, "nested");
+        gw.edit("200", "New title", "updated");
+        assertTrue(service(gw).approveDocumentUpdate("200", request -> confirmed()).success());
+        assertEquals(1, gw.updatePageCalls);
+        assertEquals(1, gw.deleteCalls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {5, 238, 239, 240, 255})
+    void generatedAndLegacyTitlesRestoreFullOriginal(int length) throws Exception {
+        String title = "Я".repeat(length);
+        String suffix = " [рабочая копия]";
+        FakeGateway gw = prepared(title);
+        String legacy = title.substring(0, Math.min(title.length(), 255 - suffix.length())) + suffix;
+        assertEquals(legacy, gw.page("200").path("title").asText());
+        gw.edit("200", legacy, "updated");
+        assertTrue(service(gw).approveDocumentUpdate("200", request -> confirmed()).success());
+        assertEquals(title, gw.page(SOURCE).path("title").asText());
+    }
+
+    @Test
+    void truncationDoesNotSplitSurrogatePair() throws Exception {
+        String suffix = " [рабочая копия]";
+        String prefix = "Ж".repeat(254 - suffix.length());
+        String title = prefix + "🚀 конец";
+        FakeGateway gw = prepared(title);
+        assertEquals(prefix + suffix, gw.page("200").path("title").asText());
+        assertTrue(service(gw).approveDocumentUpdate("200", request -> confirmed()).success());
+        assertEquals(0, gw.updatePageCalls);
+        assertEquals(title, gw.page(SOURCE).path("title").asText());
+    }
+
     private static FakeGateway prepared() throws Exception {
+        return prepared("Source title");
+    }
+
+    private static FakeGateway prepared(String title) throws Exception {
         FakeGateway gw = new FakeGateway();
-        gw.addPage(SOURCE, "Source title", "<p>source</p>", 5, "20", "DOC");
+        gw.addPage(SOURCE, title, "<p>source</p>", 5, "20", "DOC");
         gw.addPage(DRAFTS, "Drafts", "<p>drafts</p>", 1, null, "DOC");
         DocumentUpdateResult created = service(gw).createDocumentUpdate(SOURCE, "Add a capability");
         assertTrue(created.success(), created.error_message());
@@ -179,6 +409,9 @@ class DocumentUpdateServiceTest {
         final java.util.Set<String> trashed = new java.util.HashSet<>();
         int nextId = 200;
         int updatePageCalls;
+        int deleteCalls;
+        Runnable afterPut = () -> {};
+        String unreadable;
         boolean failDelete;
 
         void addPage(String id, String title, String body, int version, String parent, String space) {
@@ -209,6 +442,7 @@ class DocumentUpdateServiceTest {
             props.computeIfAbsent(id, ignored -> new HashMap<>()).put(key, property);
         }
         @Override public String getPage(String id) throws IOException {
+            if (id.equals(unreadable)) throw new ConfluenceApiException(503);
             if (!pages.containsKey(id) || trashed.contains(id)) throw new ConfluenceApiException(404);
             return json(pages.get(id));
         }
@@ -219,15 +453,20 @@ class DocumentUpdateServiceTest {
             return json(pages.get(id));
         }
         @Override public String updatePage(String id, String payload) throws IOException {
+            assertEquals(SOURCE, id);
             updatePageCalls++;
             JsonNode in = M.readTree(payload); ObjectNode page = pages.get(id);
+            if (version(in) != version(page) + 1) throw new ConfluenceApiException(409);
             page.put("title", in.path("title").asText());
             ((ObjectNode) page.path("body").path("storage")).put("value", body(in));
             ((ObjectNode) page.path("version")).put("number", in.path("version").path("number").asInt());
+            afterPut.run();
             return json(page);
         }
         @Override public String deletePage(String id) throws IOException {
-            if (failDelete) throw new IOException("delete failed");
+            deleteCalls++;
+            assertEquals("200", id);
+            if (failDelete) throw new ConfluenceApiException(503);
             pages.remove(id); trashed.add(id); return "{}";
         }
         @Override public String getContentProperty(String id, String key) throws IOException {

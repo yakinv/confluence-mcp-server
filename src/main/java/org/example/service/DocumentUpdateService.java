@@ -9,19 +9,16 @@ import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationRequest;
 import org.example.confirmation.ConfirmationResult;
 import org.example.confirmation.UserConfirmationProvider;
-import org.example.model.ContentPropertyRecord;
 import org.example.model.DocumentUpdateResult;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
+import static org.example.service.DraftSnapshot.sha256;
+
 /** Creates working copies and applies their content to the original Confluence page. */
 public final class DocumentUpdateService {
-    private static final String UPDATE_PROPERTY = "ai-document-update";
     private static final String WORKING_COPY_SUFFIX = " [рабочая копия]";
     private static final int MAX_TITLE_LENGTH = 255;
 
@@ -72,9 +69,7 @@ public final class DocumentUpdateService {
             return fail("INVALID_DRAFTS_PARENT", sourcePageId, null,
                     "Configured drafts parent must be a page in the same Confluence space as the source");
 
-        String workingTitle = title + WORKING_COPY_SUFFIX;
-        if (workingTitle.length() > MAX_TITLE_LENGTH)
-            workingTitle = title.substring(0, MAX_TITLE_LENGTH - WORKING_COPY_SUFFIX.length()) + WORKING_COPY_SUFFIX;
+        String workingTitle = workingTitle(title);
         ObjectNode payload = mapper.createObjectNode();
         payload.put("type", "page");
         payload.put("title", workingTitle);
@@ -84,7 +79,7 @@ public final class DocumentUpdateService {
 
         JsonNode created = mapper.readTree(client.createPage(mapper.writeValueAsString(payload)));
         String workingId = created.path("id").asText("");
-        if (!isPageId(workingId)) return result(false, "WORKING_COPY_CREATION_UNCERTAIN", sourcePageId,
+        if (!isPageId(workingId) || workingId.equals(sourcePageId) || workingId.equals(draftsParentId)) return result(false, "WORKING_COPY_CREATION_UNCERTAIN", sourcePageId,
                 null, sourceVersion, null, null, false, false,
                 "Confluence did not return a valid working-copy page ID; inspect the drafts parent before retrying",
                 false, Map.of("drafts_parent_page_id", draftsParentId));
@@ -96,7 +91,7 @@ public final class DocumentUpdateService {
         baseline.put("sourceTitle", title);
         baseline.put("sourceContentSha256", sha256(body));
         try {
-            properties.create(workingId, UPDATE_PROPERTY, baseline);
+            properties.create(workingId, DraftSnapshot.KEY, baseline);
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             return result(false, "WORKING_COPY_PARTIAL_FAILURE", sourcePageId, workingId, workingVersion,
@@ -118,25 +113,34 @@ public final class DocumentUpdateService {
         if (provider == null) throw new IllegalArgumentException("Confirmation provider is required");
 
         Working working;
-        try { working = loadWorking(workingPageId); }
-        catch (UpdateNotReady e) { return fail(e.code, e.sourceId, workingPageId, e.getMessage()); }
         Source source;
-        try { source = loadSource(working.sourceId); }
-        catch (UpdateNotReady e) { return fail(e.code, working.sourceId, workingPageId, e.getMessage()); }
+        try {
+            working = loadWorking(workingPageId);
+            JsonNode original = readPage(working.sourceId);
+            working.snapshot.validateOriginal(original);
+            source = parseSource(working.sourceId, original);
+        } catch (UpdateNotReady e) {
+            return fail(e.code, e.sourceId, workingPageId, e.getMessage());
+        } catch (DraftSnapshot.Invalid e) {
+            return fail(e.code, null, workingPageId, e.getMessage());
+        } catch (IOException | RuntimeException e) {
+            return fail("WORKING_COPY_UNAVAILABLE", null, workingPageId, "Cannot verify working copy, original or metadata");
+        }
 
         boolean sourceIsBaseline = working.sourceTitle.equals(source.title)
                 && working.sourceHash.equals(sha256(source.body));
         boolean sourceAlreadyUpdated = working.targetTitle.equals(source.title)
                 && working.body.equals(source.body);
-        if (sourceAlreadyUpdated && !sourceIsBaseline) {
-            // Recovery after a successful PUT whose response or cleanup outcome was uncertain.
-            return deleteWorkingCopy(working, source.version, "CONFIRMED", true);
-        }
-
-        boolean workingIsUnchanged = working.targetTitle.equals(working.sourceTitle)
-                && working.sourceHash.equals(sha256(working.body));
-        boolean overwrite = !sourceIsBaseline;
-        ConfirmationRequest request = new ConfirmationRequest(
+        // Matching content cannot prove that a previous invocation authorized deletion.
+        boolean recovery = sourceAlreadyUpdated && !sourceIsBaseline;
+        boolean overwrite = !sourceIsBaseline && !recovery;
+        ConfirmationRequest request = recovery ? new ConfirmationRequest(
+                "approve_document_update_cleanup", working.id, working.snapshot.title(), working.snapshot.space(),
+                "Оригинал уже совпадает с рабочей копией. Удалить рабочую копию?",
+                working.snapshot.version(),
+                List.of("Оригинал (ID " + source.id + ", версия " + source.version + ") останется без изменений.",
+                        "Рабочая копия будет перемещена в корзину Confluence."),
+                List.of()) : new ConfirmationRequest(
                 overwrite ? "approve_document_update_overwrite" : "approve_document_update",
                 source.id, source.title, source.spaceKey,
                 overwrite
@@ -154,18 +158,25 @@ public final class DocumentUpdateService {
                 List.of());
         ConfirmationResult confirmation = provider.confirm(request);
         if (!confirmation.isConfirmed()) return result(false, confirmation.outcome().name(), source.id,
-                workingPageId, source.version, null, confirmation.outcome().name(), false, false,
-                overwrite
+                workingPageId, source.version, null, confirmation.outcome().name(), recovery, false,
+                recovery ? "Original already matches the copy. Cleanup was not confirmed; no pages were changed."
+                : overwrite
                         ? "Overwrite was not confirmed; neither page was changed"
                         : "Applying the update was not confirmed; no Confluence content was changed",
-                false, Map.of("source_content_changed", overwrite));
+                false, Map.of("source_content_changed", !sourceIsBaseline));
 
-        // An unchanged copy is a confirmed no-op: no needless page version is created.
-        if (workingIsUnchanged && sourceIsBaseline)
-            return deleteWorkingCopy(working, source.version, "CONFIRMED", false);
+        // Neither recovery nor a no-op has a conditional PUT to detect a concurrent original edit.
+        if (sourceAlreadyUpdated) {
+            try {
+                if (!source.equals(parseSource(source.id, readPage(source.id))))
+                    return fail("SOURCE_CONFLICT", source.id, working.id, "Original changed. Review and confirm again.");
+            } catch (IOException | RuntimeException e) {
+                return fail("SOURCE_CONFLICT", source.id, working.id, "Cannot verify original. Review and confirm again.");
+            }
+            return deleteWorkingCopy(working, source.version, confirmation, recovery);
+        }
 
-        // The user explicitly approved this snapshot. Per the agreed operating model there is no
-        // second baseline/conflict check after confirmation; Confluence's page version remains CAS.
+        // Keep the confirmed source revision for optimistic locking, even after a long prompt.
         if (source.version == Integer.MAX_VALUE) return fail("PAGE_VERSION_OVERFLOW", source.id,
                 workingPageId, "Source page version cannot be incremented");
         ObjectNode pagePayload = mapper.createObjectNode();
@@ -176,14 +187,19 @@ public final class DocumentUpdateService {
         pagePayload.putObject("body").putObject("storage").put("value", working.body).put("representation", "storage");
         pagePayload.putObject("version").put("number", source.version + 1);
         // ancestors deliberately omitted: preserve the user's current page location.
+        String payload = mapper.writeValueAsString(pagePayload);
+        String conflict = conflict(working);
+        if (conflict != null) return fail("WORKING_COPY_CONFLICT", source.id, working.id, conflict);
         try {
-            client.updatePage(source.id, mapper.writeValueAsString(pagePayload));
+            client.updatePage(source.id, payload);
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (e instanceof ConfluenceApiException api && api.statusCode() == 409)
+                return fail("SOURCE_CONFLICT", source.id, working.id, "Original version conflict. Review and confirm again.");
             try {
-                Source after = loadSource(source.id);
-                if (working.targetTitle.equals(after.title) && working.body.equals(after.body))
-                    return deleteWorkingCopy(working, after.version, "CONFIRMED", true);
+                Source after = parseSource(source.id, readPage(source.id));
+                if (after.version == source.version + 1 && working.targetTitle.equals(after.title) && working.body.equals(after.body))
+                    return deleteWorkingCopy(working, after.version, confirmation, true);
             } catch (Exception ignored) {
                 if (ignored instanceof InterruptedException) Thread.currentThread().interrupt();
             }
@@ -193,72 +209,82 @@ public final class DocumentUpdateService {
                     false, Map.of("error_type", e.getClass().getSimpleName()));
         }
 
-        JsonNode verified = readPage(source.id);
-        if (pageVersion(verified) != source.version + 1
-                || !working.targetTitle.equals(verified.path("title").asText())
-                || !working.body.equals(verified.path("body").path("storage").path("value").asText(null)))
-            return result(false, "APPLIED_VERIFICATION_FAILED", source.id, workingPageId,
-                    pageVersion(verified), null, "CONFIRMED", true, false,
-                    "The source update could not be independently verified; the working copy was retained",
-                    false, Map.of());
-        return deleteWorkingCopy(working, source.version + 1, "CONFIRMED", true);
+        try {
+            Source verified = parseSource(source.id, readPage(source.id));
+            if (verified.version == source.version + 1 && working.targetTitle.equals(verified.title)
+                    && working.body.equals(verified.body))
+                return deleteWorkingCopy(working, verified.version, confirmation, true);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+        }
+        return result(false, "APPLIED_VERIFICATION_FAILED", source.id, workingPageId,
+                source.version + 1, null, "CONFIRMED", true, false,
+                "Confluence acknowledged the update, but verification failed. Working copy deletion skipped.",
+                false, Map.of());
+    }
+
+    private static String workingTitle(String title) {
+        int end = Math.min(title.length(), MAX_TITLE_LENGTH - WORKING_COPY_SUFFIX.length());
+        if (end < title.length() && Character.isHighSurrogate(title.charAt(end - 1))) end--;
+        return title.substring(0, end) + WORKING_COPY_SUFFIX;
     }
 
     private Working loadWorking(String id) throws IOException, InterruptedException {
-        JsonNode page = readPage(id);
-        if (!"page".equals(page.path("type").asText())) throw new UpdateNotReady("INVALID_WORKING_PAGE", null,
-                "Working copy must be a Confluence page");
-        ContentPropertyRecord property;
-        try { property = properties.get(id, UPDATE_PROPERTY); }
-        catch (ConfluenceApiException e) {
-            if (e.statusCode() == 404) throw new UpdateNotReady("NOT_A_WORKING_COPY", null,
-                    "The page has no ai-document-update baseline property");
-            throw e;
-        }
-        JsonNode value = property.value();
-        JsonNode sourceIdNode = value.get("sourcePageId");
-        JsonNode sourceVersionNode = value.get("sourcePageVersion");
-        JsonNode sourceTitleNode = value.get("sourceTitle");
-        JsonNode sourceHashNode = value.get("sourceContentSha256");
-        String sourceId = sourceIdNode != null && sourceIdNode.isTextual() ? sourceIdNode.asText() : "";
-        String sourceTitle = sourceTitleNode != null && sourceTitleNode.isTextual() ? sourceTitleNode.asText() : "";
-        String sourceHash = sourceHashNode != null && sourceHashNode.isTextual() ? sourceHashNode.asText() : "";
-        if (value.size() != 4 || !isPageId(sourceId)
-                || sourceVersionNode == null || !sourceVersionNode.isIntegralNumber()
-                || !sourceVersionNode.canConvertToInt() || sourceVersionNode.intValue() < 1
-                || sourceTitle.isBlank() || !sourceHash.matches("[0-9a-f]{64}"))
-            throw new UpdateNotReady("INVALID_UPDATE_METADATA", sourceId,
-                    "Working-copy ai-document-update must contain exactly sourcePageId, sourcePageVersion, sourceTitle and sourceContentSha256");
-        int sourceVersion = sourceVersionNode.intValue();
-        String title = page.path("title").asText("");
-        String body = page.path("body").path("storage").path("value").asText(null);
-        if (title.isBlank() || title.length() > MAX_TITLE_LENGTH || body == null)
-            throw new UpdateNotReady("INVALID_WORKING_PAGE", sourceId, "Working copy has an invalid title or missing body.storage");
-        String targetTitle = title.equals(sourceTitle + WORKING_COPY_SUFFIX) ? sourceTitle : title;
-        return new Working(id, sourceId, sourceVersion, sourceTitle, sourceHash, targetTitle, body,
-                pageVersion(page), page.path("space").path("key").asText(""));
+        DraftSnapshot draft = DraftSnapshot.read(client, mapper, properties, draftsParentId, id);
+        if (draft.property() == null)
+            throw new UpdateNotReady("NOT_A_WORKING_COPY", null, "Missing ai-document-update baseline");
+        JsonNode value = draft.property().value();
+        String sourceTitle = value.path("sourceTitle").asText();
+        String targetTitle = draft.title().equals(workingTitle(sourceTitle)) ? sourceTitle : draft.title();
+        return new Working(id, draft.sourceId(), sourceTitle, value.path("sourceContentSha256").asText(),
+                targetTitle, draft.body(), draft);
     }
 
-    private Source loadSource(String id) throws IOException, InterruptedException {
-        JsonNode page = readPage(id);
+    private String conflict(Working working) {
+        try {
+            DraftSnapshot current = DraftSnapshot.read(client, mapper, properties, draftsParentId, working.id);
+            if (working.snapshot.equals(current)) return null;
+            return "Working copy, location or metadata changed. Review it and confirm again.";
+        } catch (DraftSnapshot.Invalid e) {
+            return e.getMessage() + ". Review the working copy and confirm again.";
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            return "Cannot recheck working copy or metadata (" + failureType(e) + "). Review and confirm again.";
+        }
+    }
+
+    private static String failureType(Exception e) {
+        return e instanceof ConfluenceApiException api ? "HTTP " + api.statusCode() : e.getClass().getSimpleName();
+    }
+
+    private Source parseSource(String id, JsonNode page) throws IOException {
         if (!"page".equals(page.path("type").asText())) throw new UpdateNotReady("INVALID_SOURCE_PAGE", id,
                 "Original source is not a Confluence page");
-        String body = page.path("body").path("storage").path("value").asText(null);
-        if (body == null) throw new UpdateNotReady("INVALID_SOURCE_PAGE", id, "Original page has no body.storage");
+        JsonNode body = page.path("body").path("storage").path("value");
+        if (!body.isTextual()) throw new UpdateNotReady("INVALID_SOURCE_PAGE", id, "Original page has no body.storage");
         return new Source(id, page.path("title").asText(""), page.path("space").path("key").asText(""),
-                pageVersion(page), body);
+                pageVersion(page), body.asText());
     }
 
     private DocumentUpdateResult deleteWorkingCopy(Working working, int sourceVersion,
-                                                    String confirmation, boolean applied)
-            throws IOException, InterruptedException {
+                                                    ConfirmationResult approval, boolean applied) {
+        if (!approval.isConfirmed()) throw new IllegalStateException("Working copy deletion requires confirmation");
+        String confirmation = approval.outcome().name();
+        String prefix = applied ? "Original updated. " : "Original unchanged. ";
+        String conflict = conflict(working);
+        if (conflict != null)
+            return result(false, applied ? "APPLIED_CLEANUP_FAILED" : "WORKING_COPY_CONFLICT",
+                    working.sourceId, working.id, sourceVersion, null, confirmation, applied, false,
+                    prefix + "Working copy deletion skipped. " + conflict, false, Map.of("delete_attempted", false));
+        boolean acknowledged = false;
         try {
             client.deletePage(working.id);
+            acknowledged = true;
             try {
                 client.getPage(working.id);
-                return result(false, "APPLIED_CLEANUP_FAILED", working.sourceId, working.id, sourceVersion,
+                return result(false, applied ? "APPLIED_CLEANUP_FAILED" : "CLEANUP_FAILED", working.sourceId, working.id, sourceVersion,
                         null, confirmation, applied, false,
-                        "The original was updated, but the working copy is still readable after DELETE",
+                        prefix + "Working copy still readable after DELETE",
                         false, Map.of("working_copy_retained", true));
             } catch (ConfluenceApiException e) {
                 if (e.statusCode() != 404) throw e;
@@ -268,15 +294,21 @@ public final class DocumentUpdateService {
                     Map.of("working_copy_deleted", true, "parent_preserved", true));
         } catch (Exception e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            return result(false, "APPLIED_CLEANUP_FAILED", working.sourceId, working.id, sourceVersion,
+            return result(false, applied ? "APPLIED_CLEANUP_FAILED" : "CLEANUP_FAILED", working.sourceId, working.id, sourceVersion,
                     null, confirmation, applied, false,
-                    "The original matches the working copy, but deletion of the working copy could not be verified",
+                    prefix + (acknowledged ? "Working copy deletion could not be verified" : "Working copy DELETE failed or outcome unknown")
+                            + " (" + failureType(e) + ")",
                     false, Map.of("error_type", e.getClass().getSimpleName()));
         }
     }
 
     private JsonNode readPage(String id) throws IOException, InterruptedException {
-        try { return mapper.readTree(client.getPage(id)); }
+        try {
+            JsonNode page = mapper.readTree(client.getPage(id));
+            if (!id.equals(page.path("id").asText()))
+                throw new UpdateNotReady("INVALID_PAGE_ID", id, "Unexpected Confluence page ID");
+            return page;
+        }
         catch (ConfluenceApiException e) {
             if (e.statusCode() == 404 || e.statusCode() == 403)
                 throw new UpdateNotReady("PAGE_NOT_FOUND", id, "The requested Confluence page is unavailable");
@@ -291,11 +323,6 @@ public final class DocumentUpdateService {
         return n.intValue();
     }
 
-    private static String sha256(String value) throws IOException {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
-        catch (Exception e) { throw new IOException("Could not calculate content fingerprint", e); }
-    }
-
     private static boolean isPageId(String value) { return value != null && value.matches("\\d+"); }
     private DocumentUpdateResult fail(String code, String source, String working, String message) {
         return result(false, code, source, working, null, null, null, false, false, message, false, Map.of());
@@ -307,8 +334,8 @@ public final class DocumentUpdateService {
                 applied, deleted, message, retryable, details);
     }
 
-    private record Working(String id, String sourceId, int sourceVersion, String sourceTitle, String sourceHash,
-                           String targetTitle, String body, int pageVersion, String spaceKey) { }
+    private record Working(String id, String sourceId, String sourceTitle, String sourceHash,
+                           String targetTitle, String body, DraftSnapshot snapshot) { }
     private record Source(String id, String title, String spaceKey, int version, String body) { }
     private static final class UpdateNotReady extends IOException {
         private static final long serialVersionUID = 1L;

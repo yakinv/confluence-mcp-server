@@ -217,7 +217,7 @@ public final class PageService {
     }
 
     private static String safeMessage(Throwable t) {
-        return t.getMessage() == null || t.getMessage().isBlank() ? t.getClass().getSimpleName() : t.getMessage();
+        return t instanceof ConfluenceApiException api ? api.getMessage() : "Confluence operation failed";
     }
 
     private JsonNode parseJson(String json, String description) throws IOException {

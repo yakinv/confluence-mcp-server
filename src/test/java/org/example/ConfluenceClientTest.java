@@ -6,7 +6,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.util.Map;
+import io.modelcontextprotocol.spec.McpSchema;
 import java.net.InetSocketAddress;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -604,6 +608,68 @@ class ConfluenceClientTest {
 
         assertTrue(result.contains("?param=hello?world"));
         assertTrue(result.contains("&pageId=123"));
+    }
+
+    @Test
+    void actualDiagnosticsContainOnlySafeRoutesAndStatus() throws Exception {
+        var stdout = new ByteArrayOutputStream();
+        var stderr = new ByteArrayOutputStream();
+        PrintStream previousOut = System.out;
+        PrintStream previousErr = System.err;
+        try (var out = new PrintStream(stdout, true, StandardCharsets.UTF_8);
+             var err = new PrintStream(stderr, true, StandardCharsets.UTF_8)) {
+            System.setOut(out);
+            System.setErr(err);
+            ConfluenceClient client = client();
+            responseStatus.set(200);
+            responseBody.set("RESPONSE_MARKER");
+            assertEquals("RESPONSE_MARKER", client.searchPages("SECRET_QUERY"));
+            assertTrue(lastPath.get().contains("cql="));
+            assertTrue(lastPath.get().contains("SECRET_QUERY"));
+            assertEquals("Bearer test-token", lastAuthorization.get());
+            responseStatus.set(503);
+            var error = assertThrows(ConfluenceApiException.class,
+                    () -> client.updateContentProperty("12345", "PRIVATE_KEY", "REQUEST_MARKER"));
+            assertEquals("REQUEST_MARKER", lastRequestBody.get());
+            assertFalse(error.toString().contains("RESPONSE_MARKER"));
+            var request = McpSchema.CallToolRequest.builder("search_pages")
+                    .arguments(Map.of("query", "SECRET_QUERY")).build();
+            for (ConfluenceClient failing : new ConfluenceClient[]{client, new ConfluenceClient() {
+                @Override public String searchPages(String query) throws IOException {
+                    throw new IOException("PRIVATE_ERROR", new RuntimeException("PRIVATE_CAUSE"));
+                }
+            }}) {
+                var tool = ConfluenceMcpServer.withLogging("search_pages",
+                        ConfluenceMcpServer.createSearchPagesTool(failing));
+                var result = tool.callHandler().apply(null, request);
+                assertTrue(result.isError());
+                String message = ((McpSchema.TextContent) result.content().getFirst()).text();
+                if (failing == client) assertTrue(message.contains("HTTP 503"));
+                assertFalse(message.contains("RESPONSE_MARKER") || message.contains("PRIVATE_"));
+            }
+            var throwing = io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification.builder()
+                    .tool(ConfluenceMcpServer.createSearchPagesTool(client).tool())
+                    .callHandler((exchange, call) -> {
+                        throw new IllegalStateException("PRIVATE_ERROR", new RuntimeException("PRIVATE_CAUSE"));
+                    }).build();
+            var failed = ConfluenceMcpServer.withLogging("search_pages", throwing).callHandler().apply(null, request);
+            assertTrue(failed.isError());
+            assertFalse(failed.content().toString().contains("PRIVATE_"));
+            assertThrows(IOException.class, () -> client.sendRequest("GET",
+                    java.net.URI.create("file:///PRIVATE_PATH?SECRET_QUERY"), null));
+        } finally {
+            System.setOut(previousOut);
+            System.setErr(previousErr);
+        }
+        assertEquals(0, stdout.size());
+        String logs = stderr.toString(StandardCharsets.UTF_8);
+        assertTrue(logs.contains("GET /rest/api/content/search -> 200"));
+        assertTrue(logs.contains("PUT /rest/api/content/{id}/property/{key} -> 503"));
+        assertTrue(logs.contains("transport failure"));
+        assertTrue(logs.contains("search_pages"));
+        for (String marker : new String[]{"?", "cql", "SECRET_QUERY", "test-token", "Bearer", "Authorization",
+                "PRIVATE_", "12345/", "REQUEST_MARKER", "RESPONSE_MARKER", "127.0.0.1", "at org.example"})
+            assertFalse(logs.contains(marker), marker);
     }
 
     private ConfluenceClient client() {
